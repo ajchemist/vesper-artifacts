@@ -1,0 +1,37 @@
+# Builds OpenSSH for Amazon Linux 2023 and uploads it to a release. No third-party actions (git, docker and gh only).
+name: openssh
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Source (this commit)
+        run: |
+          git init -q src && cd src
+          git fetch -q --depth 1 "https://github.com/${GITHUB_REPOSITORY}" "${GITHUB_SHA}"
+          git checkout -q FETCH_HEAD
+      - name: Build (inside the pinned AL2023 image)
+        run: |
+          . src/build/openssh.env
+          mkdir out
+          docker run --rm -v "$PWD/src:/w:ro" -v "$PWD/out:/out" "$AL2023_IMAGE" bash /w/build/openssh.sh
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          . src/build/openssh.env
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+                 --title "$RELEASE_TAG" --notes "OpenSSH $OPENSSH_VERSION for Amazon Linux 2023 ($AL2023_RELEASEVER). Built by build/openssh.sh at $GITHUB_SHA." \
+            || gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null
+          gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --clobber out/*
